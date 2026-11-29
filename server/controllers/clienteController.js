@@ -160,6 +160,24 @@ export const createCliente = async (req, res, next) => {
       ...req.body,
       esArchivado: req.body.esArchivado !== undefined ? req.body.esArchivado : false
     };
+
+    // Si viene una casilla elegida, revalidar que siga libre en la sección de su modalidad
+    // (evita que dos usuarios asignen la misma casilla al mismo tiempo).
+    if (clienteData.posicion !== undefined && clienteData.posicion !== null && clienteData.posicion !== '') {
+      const posicionNum = parseInt(clienteData.posicion, 10);
+      const resultado = await calcularPosicionesDisponibles(
+        clienteData.cartera || 'K1',
+        clienteData.tipoPagoEsperado || clienteData.tipoPago
+      );
+      // Solo se bloquea si se pudo determinar la sección; si no, se mantiene el comportamiento anterior
+      if (!resultado.error && !resultado.posiciones.includes(posicionNum)) {
+        return res.status(409).json({
+          success: false,
+          error: `La casilla ${posicionNum} ya está ocupada o no existe en esta sección. Elige otra.`
+        });
+      }
+    }
+
     const cliente = await Cliente.create(clienteData);
 
     await registrarAccion({

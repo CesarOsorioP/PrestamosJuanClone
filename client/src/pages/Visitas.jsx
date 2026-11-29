@@ -369,9 +369,88 @@ const Visitas = () => {
         }
     };
 
-    const openCarteraModal = (visit) => {
+    // --- Aprobación en 3 pasos: cartera -> modalidad (tipo de pago) -> casilla ---
+    const [carterasConfig, setCarterasConfig] = useState([]);
+    const [aprobCartera, setAprobCartera] = useState(null);
+    const [aprobTipoPago, setAprobTipoPago] = useState(null);
+    const [aprobPosicion, setAprobPosicion] = useState(null);
+    const [posicionesLibres, setPosicionesLibres] = useState([]);
+    const [cargandoPosiciones, setCargandoPosiciones] = useState(false);
+    const [errorPosiciones, setErrorPosiciones] = useState('');
+
+    const CARTERAS_APROBACION = ['K1', 'K2', 'K3'];
+    const ETIQUETA_TIPO = { diario: 'Diario', semanal: 'Semanal', quincenal: 'Quincenal', mensual: 'Mensual' };
+    const COLOR_CARTERA = {
+        K1: 'border-blue-200 bg-blue-50 text-blue-900 hover:border-blue-400',
+        K2: 'border-green-200 bg-green-50 text-green-900 hover:border-green-400',
+        K3: 'border-orange-200 bg-orange-50 text-orange-900 hover:border-orange-400'
+    };
+
+    const carterasAprobables = carterasConfig.filter(c => c.activa !== false && CARTERAS_APROBACION.includes(c.nombre));
+    const carteraSeleccionadaObj = carterasConfig.find(c => c.nombre === aprobCartera);
+
+    // Modalidades de la cartera elegida, con la sección (y su título) a la que pertenece cada una
+    const modalidadesCartera = (carteraSeleccionadaObj?.secciones || []).flatMap(s =>
+        (s.tiposPagoPermitidos || []).map(tipo => ({
+            tipo,
+            seccion: s.titulo || s.nombreInterno,
+            capacidad: s.capacidad
+        }))
+    );
+
+    const openCarteraModal = async (visit) => {
         setSelectedVisit(visit);
+        // Si la visita ya fue aprobada, la cartera queda fija y solo se elige modalidad y casilla
+        setAprobCartera(estadoDe(visit) === 'aprobada' ? visit.carteraAsignada : null);
+        setAprobTipoPago(null);
+        setAprobPosicion(null);
+        setPosicionesLibres([]);
+        setErrorPosiciones('');
         setShowCarteraModal(true);
+        if (carterasConfig.length === 0) {
+            try {
+                const response = await api.get('/carteras');
+                if (response.success) setCarterasConfig(response.data);
+            } catch (error) {
+                console.error('Error cargando carteras:', error);
+            }
+        }
+    };
+
+    const cerrarCarteraModal = () => {
+        setShowCarteraModal(false);
+        setAprobCartera(null);
+        setAprobTipoPago(null);
+        setAprobPosicion(null);
+        setPosicionesLibres([]);
+        setErrorPosiciones('');
+    };
+
+    const elegirCartera = (nombre) => {
+        setAprobCartera(nombre);
+        setAprobTipoPago(null);
+        setAprobPosicion(null);
+        setPosicionesLibres([]);
+        setErrorPosiciones('');
+    };
+
+    const elegirModalidad = async (tipo) => {
+        setAprobTipoPago(tipo);
+        setAprobPosicion(null);
+        setPosicionesLibres([]);
+        setErrorPosiciones('');
+        setCargandoPosiciones(true);
+        try {
+            const response = await api.get(`/clientes/posiciones-disponibles/${aprobCartera}?tipoPago=${tipo}`);
+            if (response.success) {
+                setPosicionesLibres(response.data || []);
+                if (!response.data?.length) setErrorPosiciones('No hay casillas libres en esta modalidad.');
+            }
+        } catch (error) {
+            setErrorPosiciones(error?.message || 'No se pudieron cargar las casillas libres.');
+        } finally {
+            setCargandoPosiciones(false);
+        }
     };
 
     const reemplazarVisita = (actualizada) => {
@@ -398,13 +477,14 @@ const Visitas = () => {
     };
 
     // Aprobar: se guarda la decisión con la cartera y se abre el formulario de cliente prellenado
-    const handleSeleccionCartera = async (cartera) => {
-        if (!selectedVisit) return;
+    // con la cartera, modalidad y casilla que eligió el usuario (nada se asigna automáticamente).
+    const handleConfirmarAprobacion = async () => {
+        if (!selectedVisit || !aprobCartera || !aprobTipoPago || !aprobPosicion) return;
         if (estadoDe(selectedVisit) === 'pendiente') {
-            const ok = await guardarDecision(selectedVisit, { decision: 'aprobada', cartera });
+            const ok = await guardarDecision(selectedVisit, { decision: 'aprobada', cartera: aprobCartera });
             if (!ok) return;
         }
-        handleAddToClients(cartera);
+        handleAddToClients(aprobCartera, selectedVisit, { tipoPago: aprobTipoPago, posicion: aprobPosicion });
     };
 
     const openRechazoModal = (visit) => {
@@ -423,7 +503,7 @@ const Visitas = () => {
         }
     };
 
-    const handleAddToClients = (cartera, visit = selectedVisit) => {
+    const handleAddToClients = (cartera, visit = selectedVisit, { tipoPago = null, posicion = null } = {}) => {
         if (!visit) return;
 
         const clientData = {
@@ -447,6 +527,8 @@ const Visitas = () => {
             state: {
                 openForm: true,
                 cartera: cartera,
+                tipoPago,
+                posicion,
                 clientData: clientData
             }
         });
@@ -1005,7 +1087,7 @@ const Visitas = () => {
                                                     <Eye size={18} />
                                                 </button>
                                                 <button
-                                                    onClick={() => handleAddToClients(visit.carteraAsignada, visit)}
+                                                    onClick={() => openCarteraModal(visit)}
                                                     className="p-2 text-green-600 hover:bg-green-50 rounded-full transition-colors"
                                                     title="Abrir formulario de cliente"
                                                 >
@@ -1130,66 +1212,134 @@ const Visitas = () => {
                 )}
             </div>
 
-            {/* Modal de Selección de Cartera */}
+            {/* Modal de Aprobación: cartera -> modalidad -> casilla */}
             {showCarteraModal && (
-                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50 no-print">
-                    <div className="bg-white rounded-xl shadow-xl max-w-md w-full overflow-hidden">
-                        <div className="px-6 py-4 border-b border-gray-200 flex justify-between items-center bg-gray-50">
-                            <h3 className="text-lg font-bold text-gray-800">Aprobar visita</h3>
+                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-start justify-center p-4 z-50 overflow-y-auto no-print">
+                    <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full my-8 overflow-hidden">
+                        <div className="px-6 py-4 border-b border-gray-200 flex justify-between items-center bg-green-50">
+                            <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
+                                <CheckCircle className="text-green-600" size={22} />
+                                {estadoDe(selectedVisit || {}) === 'aprobada' ? 'Añadir cliente aprobado' : 'Aprobar visita'}
+                            </h3>
                             <button
-                                onClick={() => setShowCarteraModal(false)}
+                                onClick={cerrarCarteraModal}
                                 className="text-gray-400 hover:text-gray-600 transition-colors"
                             >
                                 <X size={24} />
                             </button>
                         </div>
-                        <div className="p-6">
-                            <p className="text-gray-600 mb-6">
-                                {selectedVisit?.solicitante?.nombre && <span className="font-semibold">{selectedVisit.solicitante.nombre}: </span>}
-                                selecciona la cartera a la que se añadirá este cliente:
-                            </p>
-                            <div className="grid grid-cols-1 gap-4">
-                                <button
-                                    disabled={guardandoDecision}
-                                    onClick={() => handleSeleccionCartera('K1')}
-                                    className="disabled:opacity-50 flex items-center p-4 border-2 border-blue-100 bg-blue-50 rounded-lg hover:bg-blue-100 hover:border-blue-300 transition-all group"
-                                >
-                                    <div className="bg-blue-200 p-3 rounded-full group-hover:bg-blue-300 transition-colors">
-                                        <Briefcase className="h-6 w-6 text-blue-700" />
-                                    </div>
-                                    <div className="ml-4 text-left">
-                                        <h4 className="font-bold text-blue-900">Cartera K1</h4>
-                                        <p className="text-sm text-blue-700">Cartera Principal</p>
-                                    </div>
-                                </button>
+                        <div className="p-6 space-y-6">
+                            {selectedVisit?.solicitante?.nombre && (
+                                <p className="text-gray-700">
+                                    Cliente: <span className="font-semibold">{selectedVisit.solicitante.nombre}</span>
+                                </p>
+                            )}
 
-                                <button
-                                    disabled={guardandoDecision}
-                                    onClick={() => handleSeleccionCartera('K2')}
-                                    className="disabled:opacity-50 flex items-center p-4 border-2 border-green-100 bg-green-50 rounded-lg hover:bg-green-100 hover:border-green-300 transition-all group"
-                                >
-                                    <div className="bg-green-200 p-3 rounded-full group-hover:bg-green-300 transition-colors">
-                                        <Briefcase className="h-6 w-6 text-green-700" />
+                            {/* Paso 1: Cartera */}
+                            <div>
+                                <h4 className="text-sm font-bold text-gray-700 uppercase mb-2">1. Enviar a cartera</h4>
+                                {carterasAprobables.length === 0 ? (
+                                    <p className="text-sm text-gray-500">Cargando carteras...</p>
+                                ) : (
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                        {carterasAprobables.map(c => {
+                                            const bloqueada = estadoDe(selectedVisit || {}) === 'aprobada' && c.nombre !== selectedVisit?.carteraAsignada;
+                                            return (
+                                                <button
+                                                    key={c.nombre}
+                                                    type="button"
+                                                    disabled={bloqueada || guardandoDecision}
+                                                    onClick={() => elegirCartera(c.nombre)}
+                                                    className={`flex items-center gap-3 p-3 border-2 rounded-lg transition-all text-left disabled:opacity-40 disabled:cursor-not-allowed ${COLOR_CARTERA[c.nombre] || 'border-gray-200 bg-gray-50'} ${aprobCartera === c.nombre ? 'ring-2 ring-offset-1 ring-gray-800' : ''}`}
+                                                >
+                                                    <Briefcase className="h-5 w-5 shrink-0" />
+                                                    <div>
+                                                        <div className="font-bold">Cartera {c.nombre}</div>
+                                                        <div className="text-xs opacity-80">{c.ciudad}</div>
+                                                    </div>
+                                                </button>
+                                            );
+                                        })}
                                     </div>
-                                    <div className="ml-4 text-left">
-                                        <h4 className="font-bold text-green-900">Cartera K2</h4>
-                                        <p className="text-sm text-green-700">Cartera Secundaria</p>
-                                    </div>
-                                </button>
+                                )}
+                            </div>
 
-                                <button
-                                    disabled={guardandoDecision}
-                                    onClick={() => handleSeleccionCartera('K3')}
-                                    className="disabled:opacity-50 flex items-center p-4 border-2 border-orange-100 bg-orange-50 rounded-lg hover:bg-orange-100 hover:border-orange-300 transition-all group"
-                                >
-                                    <div className="bg-orange-200 p-3 rounded-full group-hover:bg-orange-300 transition-colors">
-                                        <Briefcase className="h-6 w-6 text-orange-700" />
+                            {/* Paso 2: Modalidad */}
+                            {aprobCartera && (
+                                <div>
+                                    <h4 className="text-sm font-bold text-gray-700 uppercase mb-2">2. Modalidad en {aprobCartera}</h4>
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                        {modalidadesCartera.map(m => (
+                                            <button
+                                                key={m.tipo}
+                                                type="button"
+                                                onClick={() => elegirModalidad(m.tipo)}
+                                                className={`p-3 border-2 rounded-lg text-left transition-all ${aprobTipoPago === m.tipo ? 'border-gray-800 bg-gray-800 text-white' : 'border-gray-200 bg-white hover:border-gray-400'}`}
+                                            >
+                                                <div className="font-bold">{ETIQUETA_TIPO[m.tipo] || m.tipo}</div>
+                                                <div className={`text-xs ${aprobTipoPago === m.tipo ? 'text-gray-200' : 'text-gray-500'}`}>
+                                                    Sección {m.seccion} · {m.capacidad} casillas
+                                                </div>
+                                            </button>
+                                        ))}
                                     </div>
-                                    <div className="ml-4 text-left">
-                                        <h4 className="font-bold text-orange-900">Cartera K3</h4>
-                                        <p className="text-sm text-orange-700">Cartera Buga</p>
-                                    </div>
-                                </button>
+                                </div>
+                            )}
+
+                            {/* Paso 3: Casilla */}
+                            {aprobTipoPago && (
+                                <div>
+                                    <h4 className="text-sm font-bold text-gray-700 uppercase mb-2">
+                                        3. Casilla libre ({ETIQUETA_TIPO[aprobTipoPago]} · {aprobCartera})
+                                        {!cargandoPosiciones && posicionesLibres.length > 0 && (
+                                            <span className="ml-2 font-normal normal-case text-gray-500">{posicionesLibres.length} disponibles</span>
+                                        )}
+                                    </h4>
+                                    {cargandoPosiciones ? (
+                                        <p className="text-sm text-gray-500">Cargando casillas libres...</p>
+                                    ) : errorPosiciones ? (
+                                        <p className="text-sm text-red-600">{errorPosiciones}</p>
+                                    ) : (
+                                        <div className="grid grid-cols-6 sm:grid-cols-10 gap-2 max-h-56 overflow-y-auto p-1">
+                                            {posicionesLibres.map(p => (
+                                                <button
+                                                    key={p}
+                                                    type="button"
+                                                    onClick={() => setAprobPosicion(p)}
+                                                    className={`py-2 rounded-md border text-sm font-semibold transition-colors ${aprobPosicion === p ? 'bg-green-600 border-green-700 text-white' : 'bg-white border-gray-300 hover:bg-green-50 hover:border-green-400'}`}
+                                                >
+                                                    {p}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            <div className="flex flex-col-reverse sm:flex-row sm:justify-between sm:items-center gap-3 pt-2 border-t">
+                                <p className="text-sm text-gray-600 pt-3">
+                                    {aprobCartera && aprobTipoPago && aprobPosicion
+                                        ? <>Quedará en <b>{aprobCartera}</b> · <b>{ETIQUETA_TIPO[aprobTipoPago]}</b> · casilla <b>#{aprobPosicion}</b></>
+                                        : 'Elige cartera, modalidad y casilla.'}
+                                </p>
+                                <div className="flex justify-end gap-3 pt-3">
+                                    <button
+                                        type="button"
+                                        onClick={cerrarCarteraModal}
+                                        className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition-colors"
+                                    >
+                                        Cancelar
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={!aprobCartera || !aprobTipoPago || !aprobPosicion || guardandoDecision}
+                                        onClick={handleConfirmarAprobacion}
+                                        className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                    >
+                                        <UserPlus size={18} />
+                                        {guardandoDecision ? 'Guardando...' : 'Continuar al formulario'}
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     </div>

@@ -95,6 +95,9 @@ const Clientes = () => {
   useEffect(() => {
     if (location.state?.openForm) {
       setFormCartera(location.state.cartera);
+      // Desde Visitas el usuario ya eligió modalidad y casilla: respetarlas (sin asignación automática)
+      setFormTipoPago(location.state.tipoPago || null);
+      setFormPosicion(location.state.posicion || null);
       setInitialData(location.state.clientData);
       setShowForm(true);
       // Limpiar el estado de la navegación para evitar que se reabra al refrescar
