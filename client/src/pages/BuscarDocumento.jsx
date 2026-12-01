@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Search, AlertTriangle, User, FileText, Trash2, Calendar, MapPin, Phone, Archive, ExternalLink, ShieldCheck } from 'lucide-react';
+import { Search, AlertTriangle, User, FileText, Trash2, Calendar, MapPin, Phone, Archive, ExternalLink, ShieldCheck, XCircle, ChevronDown, ChevronUp } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import api from '../services/api';
 import { formatearFechaCompleta } from '../utils/dateUtils';
@@ -15,6 +15,11 @@ const BuscarDocumento = () => {
     const [buscado, setBuscado] = useState(false);
     // Crédito abierto en detalle (solo lectura) desde la sección "Es fiador de"
     const [creditoAbierto, setCreditoAbierto] = useState(null); // { credito, cliente }
+    // Visitas no aprobadas con el detalle desplegado
+    const [visitasAbiertas, setVisitasAbiertas] = useState({});
+    const toggleVisita = (id) => setVisitasAbiertas(prev => ({ ...prev, [id]: !prev[id] }));
+    const formatearFechaSimple = (fecha) => fecha ? String(fecha).split('T')[0].split('-').reverse().join('/') : '-';
+    const formatearPesos = (valor) => valor ? `$ ${Number(valor).toLocaleString('es-CO')}` : '-';
 
     const location = useLocation();
 
@@ -166,10 +171,24 @@ const BuscarDocumento = () => {
                         </div>
                     )}
 
+                    {historial.visitasRechazadas?.length > 0 && (
+                        <div className="bg-rose-50 border-2 border-rose-400 rounded-xl p-4 flex items-center gap-4">
+                            <div className="bg-rose-500 p-3 rounded-lg">
+                                <XCircle className="h-6 w-6 text-white" />
+                            </div>
+                            <div>
+                                <h3 className="text-lg font-bold text-rose-700">Visita no aprobada</h3>
+                                <p className="text-rose-600 text-sm">
+                                    Esta cédula tiene {historial.visitasRechazadas.length} visita(s) no aprobada(s). Revisa la razón abajo.
+                                </p>
+                            </div>
+                        </div>
+                    )}
+
                     {/* Resumen */}
                     <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
                         <h2 className="text-lg font-bold text-gray-900 mb-4">Resumen del Historial</h2>
-                        <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
+                        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
                             <div className="bg-slate-50 p-4 rounded-lg text-center">
                                 <p className="text-2xl font-bold text-slate-800">{historial.resumen.totalClientes}</p>
                                 <p className="text-xs text-slate-500 font-medium">Clientes encontrados</p>
@@ -177,6 +196,10 @@ const BuscarDocumento = () => {
                             <div className="bg-indigo-50 p-4 rounded-lg text-center">
                                 <p className="text-2xl font-bold text-indigo-600">{historial.resumen.totalComoFiador || 0}</p>
                                 <p className="text-xs text-indigo-600 font-medium">Es fiador de</p>
+                            </div>
+                            <div className="bg-rose-50 p-4 rounded-lg text-center">
+                                <p className="text-2xl font-bold text-rose-600">{historial.resumen.totalVisitasRechazadas || 0}</p>
+                                <p className="text-xs text-rose-600 font-medium">Visitas no aprobadas</p>
                             </div>
                             <div className="bg-green-50 p-4 rounded-lg text-center">
                                 <p className="text-2xl font-bold text-green-600">{historial.resumen.clientesActivos}</p>
@@ -388,6 +411,88 @@ const BuscarDocumento = () => {
                                         )}
                                     </div>
                                 ))}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Visitas no aprobadas */}
+                    {historial.visitasRechazadas?.length > 0 && (
+                        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                            <div className="bg-rose-50 px-6 py-4 border-b border-rose-200">
+                                <h2 className="text-lg font-bold text-rose-800 flex items-center gap-2">
+                                    <XCircle className="h-5 w-5 text-rose-600" />
+                                    Visitas No Aprobadas ({historial.visitasRechazadas.length})
+                                </h2>
+                            </div>
+                            <div className="divide-y divide-gray-100">
+                                {historial.visitasRechazadas.map((visita) => {
+                                    const abierta = !!visitasAbiertas[visita._id];
+                                    const persona = (titulo, p) => (
+                                        <div>
+                                            <h4 className="text-xs font-bold text-gray-500 uppercase mb-2">{titulo}</h4>
+                                            <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-sm">
+                                                <dt className="text-gray-500">Nombre</dt><dd className="text-gray-900">{p?.nombre || '-'}</dd>
+                                                <dt className="text-gray-500">Cédula</dt><dd className="text-gray-900">{p?.cc || '-'}</dd>
+                                                <dt className="text-gray-500">Teléfono</dt><dd className="text-gray-900">{p?.telefono || '-'}</dd>
+                                                <dt className="text-gray-500">Casa</dt><dd className="text-gray-900">{[p?.direccionCasa, p?.barrioCasa].filter(Boolean).join(' - ') || '-'}</dd>
+                                                <dt className="text-gray-500">Trabajo</dt><dd className="text-gray-900">{[p?.direccionTrabajo, p?.barrioTrabajo].filter(Boolean).join(' - ') || '-'}</dd>
+                                            </dl>
+                                        </div>
+                                    );
+                                    return (
+                                        <div key={visita._id} className="p-6">
+                                            <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+                                                <div>
+                                                    <div className="flex flex-wrap items-center gap-2 mb-1">
+                                                        <h3 className="text-lg font-bold text-gray-900">{visita.solicitante?.nombre}</h3>
+                                                        <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${visita.rolBuscado === 'fiador' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-700'}`}>
+                                                            {visita.rolBuscado === 'fiador' ? `Cédula buscada como FIADOR (${visita.fiador?.nombre})` : 'Cédula buscada como SOLICITANTE'}
+                                                        </span>
+                                                    </div>
+                                                    <p className="text-sm text-gray-500">Doc: {visita.solicitante?.cc}</p>
+                                                    <p className="text-sm text-gray-600 mt-1">
+                                                        Visita: {formatearFechaSimple(visita.fechaVisita)} · No aprobada el {visita.fechaDecision ? new Date(visita.fechaDecision).toLocaleDateString('es-CO') : '-'}
+                                                        {visita.decididoPorNombre && <> por <b>{visita.decididoPorNombre}</b></>}
+                                                    </p>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleVisita(visita._id)}
+                                                    className="flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg transition-colors text-sm font-medium self-start"
+                                                >
+                                                    {abierta ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                                                    {abierta ? 'Ocultar detalle' : 'Ver detalle'}
+                                                </button>
+                                            </div>
+
+                                            <div className="mt-3 bg-rose-50 border-l-4 border-rose-400 p-3 rounded-r-lg">
+                                                <p className="text-xs font-semibold text-rose-700 uppercase">Razón / causa</p>
+                                                <p className="text-gray-900 text-sm whitespace-pre-wrap">{visita.motivoRechazo}</p>
+                                            </div>
+
+                                            {abierta && (
+                                                <div className="mt-4 space-y-4 border-t border-gray-100 pt-4">
+                                                    <dl className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+                                                        <div><dt className="text-gray-500 text-xs uppercase">Agendada</dt><dd>{formatearFechaSimple(visita.fechaAgendamiento)}</dd></div>
+                                                        <div><dt className="text-gray-500 text-xs uppercase">Tipo de préstamo</dt><dd>{visita.tipoPrestamo || '-'}</dd></div>
+                                                        <div><dt className="text-gray-500 text-xs uppercase">Valor préstamo</dt><dd>{formatearPesos(visita.valorPrestamo)}</dd></div>
+                                                        <div><dt className="text-gray-500 text-xs uppercase">Valor cuota</dt><dd>{formatearPesos(visita.valorCuota)}</dd></div>
+                                                    </dl>
+                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                                        {persona('Solicitante', visita.solicitante)}
+                                                        {persona('Fiador', visita.fiador)}
+                                                    </div>
+                                                    {visita.observaciones && (
+                                                        <div>
+                                                            <h4 className="text-xs font-bold text-gray-500 uppercase mb-1">Observaciones</h4>
+                                                            <p className="text-sm text-gray-800 whitespace-pre-wrap">{visita.observaciones}</p>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
                             </div>
                         </div>
                     )}

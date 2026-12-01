@@ -2,6 +2,7 @@ import Cliente from '../models/Cliente.js';
 import Credito from '../models/Credito.js';
 import HistorialBorrado from '../models/HistorialBorrado.js';
 import Cartera from '../models/Cartera.js';
+import Visita from '../models/Visita.js';
 import { registrarBorrado } from './historialBorradoController.js';
 import { registrarAccion, resumenDiferencias } from './historialAccionController.js';
 
@@ -819,6 +820,15 @@ export const getHistorialDocumento = async (req, res, next) => {
       'fiador.documento': { $regex: documentoEscapado, $options: 'i' }
     }).lean();
 
+    // 1c. Visitas no aprobadas donde la cédula aparece como solicitante o como fiador
+    const visitasNoAprobadas = await Visita.find({
+      estadoDecision: 'rechazada',
+      $or: [
+        { 'solicitante.cc': { $regex: documentoEscapado, $options: 'i' } },
+        { 'fiador.cc': { $regex: documentoEscapado, $options: 'i' } }
+      ]
+    }).sort({ fechaDecision: -1 }).lean();
+
     // 2. Buscar en historial de borrados (clientes eliminados)
     const historialBorrados = await HistorialBorrado.find({
       tipo: 'cliente',
@@ -886,8 +896,15 @@ export const getHistorialDocumento = async (req, res, next) => {
       esPerdido: cliente.etiqueta === 'perdido'
     }));
 
+    // 4c. Visitas no aprobadas: se indica en qué rol aparece la cédula buscada
+    const regexDoc = new RegExp(documentoEscapado, 'i');
+    const visitasRechazadas = visitasNoAprobadas.map(v => ({
+      ...v,
+      rolBuscado: regexDoc.test(v.solicitante?.cc || '') ? 'solicitante' : 'fiador'
+    }));
+
     // 5. Construir respuesta
-    const tieneHistorial = clientes.length > 0 || historialBorrados.length > 0 || comoFiador.length > 0;
+    const tieneHistorial = clientes.length > 0 || historialBorrados.length > 0 || comoFiador.length > 0 || visitasRechazadas.length > 0;
     const hayVetados = clientesInfo.some(c => c.esVetado);
     const hayPerdidos = clientesInfo.some(c => c.esPerdido);
 
@@ -899,10 +916,12 @@ export const getHistorialDocumento = async (req, res, next) => {
         hayPerdidos,
         clientes: clientesInfo,
         comoFiador,
+        visitasRechazadas,
         borrados: borradosInfo,
         resumen: {
           totalClientes: clientes.length,
           totalComoFiador: comoFiador.length,
+          totalVisitasRechazadas: visitasRechazadas.length,
           clientesActivos: clientes.filter(c => !c.esArchivado).length,
           clientesArchivados: clientes.filter(c => c.esArchivado).length,
           vecesBorrado: historialBorrados.length,
